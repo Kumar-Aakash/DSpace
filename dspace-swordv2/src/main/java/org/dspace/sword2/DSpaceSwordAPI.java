@@ -54,6 +54,9 @@ import org.swordapp.server.SwordError;
 import org.swordapp.server.SwordServerException;
 import org.swordapp.server.UriRegistry;
 
+/**
+ * Shared request helpers for the DSpace SWORDv2 server.
+ */
 public class DSpaceSwordAPI {
     private static final Logger log = org.apache.logging.log4j.LogManager.getLogger(DSpaceSwordAPI.class);
 
@@ -114,6 +117,24 @@ public class DSpaceSwordAPI {
         return def;
     }
 
+    /**
+     * Parse an HTTP Accept header into media ranges ordered by quality.
+     * <p>
+     * Ranges with no explicit {@code q} keep their relative order in the open
+     * interval between {@code 1.0} and the highest explicit {@code q}. A range
+     * of {@code type;parameter;q} uses the parameter that starts with {@code q=}
+     * as the quality. Callers, including {@code SwordDisseminatorFactory}, walk
+     * the result from the lowest key, so that order is kept.
+     * <p>
+     * A range with four or more semicolon-separated pieces is unchanged: the
+     * extra parameters are ignored and the type is left bare. Plugin names are
+     * matched on that string. An unparseable {@code q} is ignored instead of
+     * failing the request. See https://github.com/DSpace/DSpace/issues/9855.
+     *
+     * @param acceptHeader the Accept header value, or {@code null}
+     * @return media types keyed by quality, lowest key first, or {@code null}
+     * when {@code acceptHeader} is null
+     */
     public TreeMap<Float, List<String>> analyseAccept(String acceptHeader) {
         if (acceptHeader == null) {
             return null;
@@ -143,28 +164,49 @@ public class DSpaceSwordAPI {
             // ("type" is already handled by the default cases set up above)
             if (components.length == 2) {
                 // "type;q" or "type;params"
-                if (components[1].trim().startsWith("q=")) {
-                    // "type;q"
-                    //strip the "q=" from the start of the q value
-                    q = Float.parseFloat(components[1].trim().substring(2));
-
-                    // if the q value is the highest one we've seen so far, record it
-                    if (q > highest_q) {
-                        highest_q = q;
+                String parameter = components[1].trim();
+                if (parameter.startsWith("q=")) {
+                    Float parsed = explicitQuality(parameter);
+                    if (parsed != null) {
+                        q = parsed.floatValue();
+                        if (q > highest_q) {
+                            highest_q = q;
+                        }
                     }
-                } else {
+                } else if (!parameter.isEmpty()) {
                     // "type;params"
-                    params = components[1].trim();
+                    params = parameter;
                 }
             } else if (components.length == 3) {
-                // "type;params;q"
-                params = components[1].trim();
-                q = Float.parseFloat(components[1].trim().substring(
-                    2)); // strip the "q=" from the start of the q value
-
-                // if the q value is the highest one we've seen so far, record it
-                if (q > highest_q) {
-                    highest_q = q;
+                // "type;params;q", or "type;q;params" which already parsed
+                String first = components[1].trim();
+                String second = components[2].trim();
+                if (first.startsWith("q=")) {
+                    // A range that already parsed keeps its historical type string,
+                    // which includes the q token. A non-numeric q is not attached.
+                    Float parsed = explicitQuality(first);
+                    if (parsed != null) {
+                        params = first;
+                        q = parsed.floatValue();
+                        if (q > highest_q) {
+                            highest_q = q;
+                        }
+                    }
+                } else if (second.startsWith("q=")) {
+                    // The old code parsed `first` here and threw on values such as "v=b3".
+                    if (!first.isEmpty()) {
+                        params = first;
+                    }
+                    Float parsed = explicitQuality(second);
+                    if (parsed != null) {
+                        q = parsed.floatValue();
+                        if (q > highest_q) {
+                            highest_q = q;
+                        }
+                    }
+                } else if (!first.isEmpty()) {
+                    // Neither piece is a quality value. This used to throw.
+                    params = first;
                 }
             }
 
@@ -219,6 +261,27 @@ public class DSpaceSwordAPI {
         }
 
         return sorted;
+    }
+
+    /**
+     * Parse a {@code q=} parameter. A token that does not start with {@code q=}
+     * is not a quality value. A non-numeric value is ignored so the request
+     * does not fail with {@link NumberFormatException}.
+     *
+     * @param token one Accept-header parameter, already trimmed
+     * @return the quality, or null when the token is not a usable q value
+     */
+    private Float explicitQuality(String token) {
+        if (token == null || !token.startsWith("q=")) {
+            return null;
+        }
+        try {
+            return Float.valueOf(token.substring(2).trim());
+        } catch (NumberFormatException e) {
+            log.warn("Ignoring unparseable Accept quality value '" + token
+                + "': " + e.getMessage());
+            return null;
+        }
     }
 
     public void isAcceptable(SwordConfigurationDSpace swordConfig,
