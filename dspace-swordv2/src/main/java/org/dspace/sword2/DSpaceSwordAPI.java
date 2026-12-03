@@ -277,8 +277,11 @@ public class DSpaceSwordAPI {
 
     /**
      * Quality the original three-part branch would have parsed from the first
-     * parameter, or null when that parse throws. {@code v=1} yields 1.
-     * {@code v=b3} yields null.
+     * parameter. {@code v=1} yields 1. {@code v=b3} yields null.
+     * A token shorter than three characters used to throw: substring(2) on a
+     * one-character token raises StringIndexOutOfBoundsException, and on a
+     * two-character token it yields an empty string and NumberFormatException.
+     * Those are returned as null so the real q parameter can be used.
      *
      * @param token first parameter, already trimmed
      * @return the historical quality, or null

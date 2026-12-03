@@ -283,6 +283,23 @@ public class DSpaceSwordAPITest {
         assertTrue(!Float.valueOf(0.9f).equals(analysed.firstKey()));
     }
 
+    /**
+     * A 1-character parameter used to throw StringIndexOutOfBoundsException
+     * from substring(2). A 2-character parameter produced an empty slice and
+     * NumberFormatException. Neither was caught, so the edit request was a 500.
+     * The real q value is used and the short parameter stays on the type.
+     */
+    @Test
+    public void shortFirstParameterDoesNotThrow() {
+        TreeMap<Float, List<String>> oneChar = analyse("application/xml;v;q=0.5");
+        TreeMap<Float, List<String>> twoChar = analyse("application/xml;ab;q=0.5");
+        TreeMap<Float, List<String>> equalsOnly = analyse("application/xml;=;q=0.5");
+
+        assertEquals(List.of("application/xml;v"), oneChar.get(0.5f));
+        assertEquals(List.of("application/xml;ab"), twoChar.get(0.5f));
+        assertEquals(List.of("application/xml;="), equalsOnly.get(0.5f));
+    }
+
     @Test
     public void blankParameterBeforeQualityIsNotAttached() {
         TreeMap<Float, List<String>> analysed = analyse("application/xml;;q=0.8");
