@@ -122,9 +122,12 @@ public class DSpaceSwordAPI {
      * <p>
      * Ranges with no explicit {@code q} keep their relative order in the open
      * interval between {@code 1.0} and the highest explicit {@code q}. A range
-     * of {@code type;parameter;q} uses the parameter that starts with {@code q=}
-     * as the quality. Callers, including {@code SwordDisseminatorFactory}, walk
-     * the result from the lowest key, so that order is kept.
+     * of {@code type;parameter;q} uses the real {@code q} value when the old
+     * parser would have thrown. If the first parameter's tail is already a
+     * number ({@code v=1} is parsed as {@code 1}), that historical quality is
+     * kept: {@code SwordDisseminatorFactory} walks this map from the lowest
+     * key and keeps the first plugin match, so a different quality would
+     * select a different format.
      * <p>
      * A range with four or more semicolon-separated pieces is unchanged: the
      * extra parameters are ignored and the type is left bare. Plugin names are
@@ -136,6 +139,17 @@ public class DSpaceSwordAPI {
      * when {@code acceptHeader} is null
      */
     public TreeMap<Float, List<String>> analyseAccept(String acceptHeader) {
+        return analyseAcceptHeader(acceptHeader);
+    }
+
+    /**
+     * Package-private so unit tests can call the parser without constructing
+     * this class. Construction initializes the DSpace content services.
+     *
+     * @param acceptHeader the Accept header value, or {@code null}
+     * @return media types keyed by quality, lowest key first, or {@code null}
+     */
+    static TreeMap<Float, List<String>> analyseAcceptHeader(String acceptHeader) {
         if (acceptHeader == null) {
             return null;
         }
@@ -181,19 +195,17 @@ public class DSpaceSwordAPI {
                 // "type;params;q", or "type;q;params" which already parsed
                 String first = components[1].trim();
                 String second = components[2].trim();
-                if (first.startsWith("q=")) {
-                    // A range that already parsed keeps its historical type string,
-                    // which includes the q token. A non-numeric q is not attached.
-                    Float parsed = explicitQuality(first);
-                    if (parsed != null) {
-                        params = first;
-                        q = parsed.floatValue();
-                        if (q > highest_q) {
-                            highest_q = q;
-                        }
+                // The original code always parsed first.substring(2). That
+                // throws for "v=b3" but succeeds for "v=1" (quality 1) and
+                // never reads the real q parameter.
+                Float legacy = legacySliceQuality(first);
+                if (legacy != null) {
+                    params = first;
+                    q = legacy.floatValue();
+                    if (q > highest_q) {
+                        highest_q = q;
                     }
                 } else if (second.startsWith("q=")) {
-                    // The old code parsed `first` here and threw on values such as "v=b3".
                     if (!first.isEmpty()) {
                         params = first;
                     }
@@ -204,8 +216,8 @@ public class DSpaceSwordAPI {
                             highest_q = q;
                         }
                     }
-                } else if (!first.isEmpty()) {
-                    // Neither piece is a quality value. This used to throw.
+                } else if (!first.startsWith("q=") && !first.isEmpty()) {
+                    // Neither piece is a usable quality value. This used to throw.
                     params = first;
                 }
             }
@@ -264,6 +276,26 @@ public class DSpaceSwordAPI {
     }
 
     /**
+     * Quality the original three-part branch would have parsed from the first
+     * parameter, or null when that parse throws. {@code v=1} yields 1.
+     * {@code v=b3} yields null.
+     *
+     * @param token first parameter, already trimmed
+     * @return the historical quality, or null
+     */
+    private static Float legacySliceQuality(String token) {
+        if (token == null || token.length() <= 2) {
+            return null;
+        }
+        try {
+            return Float.parseFloat(token.substring(2));
+        } catch (NumberFormatException e) {
+            // Same condition as the old Float.parseFloat call throwing.
+            return null;
+        }
+    }
+
+    /**
      * Parse a {@code q=} parameter. A token that does not start with {@code q=}
      * is not a quality value. A non-numeric value is ignored so the request
      * does not fail with {@link NumberFormatException}.
@@ -271,7 +303,7 @@ public class DSpaceSwordAPI {
      * @param token one Accept-header parameter, already trimmed
      * @return the quality, or null when the token is not a usable q value
      */
-    private Float explicitQuality(String token) {
+    private static Float explicitQuality(String token) {
         if (token == null || !token.startsWith("q=")) {
             return null;
         }

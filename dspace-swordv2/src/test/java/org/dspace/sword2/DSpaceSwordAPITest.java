@@ -10,30 +10,20 @@ package org.dspace.sword2;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
-import static org.mockito.Mockito.mock;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-import org.junit.Before;
 import org.junit.Test;
 
 /**
  * Unit tests for {@link DSpaceSwordAPI#analyseAccept(String)}.
- * The parser has no instance state. Mockito calls the real method without
- * running the DSpace service field initializers.
+ * The parser is package-private and static so these tests do not construct
+ * {@link DSpaceSwordAPI}, whose field initializers start the content services.
  */
 public class DSpaceSwordAPITest {
-
-    private DSpaceSwordAPI api;
-
-    @Before
-    public void setUp() {
-        api = mock(DSpaceSwordAPI.class, CALLS_REAL_METHODS);
-    }
 
     /**
      * Chrome sends application/signed-exchange;v=b3;q=0.7. The unfixed parser
@@ -67,9 +57,49 @@ public class DSpaceSwordAPITest {
         assertEquals(List.of("application/atom+xml;type=feed"), feed.get(0.9f));
     }
 
+    /**
+     * {@code v=1} is a number after two characters, so the old parser stored
+     * quality 1 and ignored {@code q=0.5}. It did not throw. Disseminators are
+     * chosen from the lowest key, so using 0.5 would try this type first.
+     */
+    @Test
+    public void numericParameterTailKeepsLegacyQuality() {
+        TreeMap<Float, List<String>> analysed = analyse(
+            "application/rdf+xml;q=0.6,application/atom+xml;v=1;q=0.5");
+
+        assertEquals(List.of("application/rdf+xml"), analysed.get(0.6f));
+        assertEquals(List.of("application/atom+xml;v=1"), analysed.get(1.0f));
+        List<Float> keys = new ArrayList<>(analysed.keySet());
+        assertEquals(List.of(0.6f, 1.0f), keys);
+    }
+
+    @Test
+    public void negativeQualityUsesTheHistoricalFormula() {
+        TreeMap<Float, List<String>> analysed = analyse("application/xml;q=-1");
+
+        assertEquals(List.of("application/xml"), analysed.get(1.0f));
+    }
+
+    @Test
+    public void nanQualityDoesNotThrow() {
+        TreeMap<Float, List<String>> analysed = analyse("application/xml;q=NaN");
+
+        assertEquals(1, analysed.size());
+        assertTrue(Float.isNaN(analysed.firstKey()));
+        assertEquals(List.of("application/xml"), analysed.firstEntry().getValue());
+    }
+
+    @Test
+    public void infiniteQualityIsStoredAsExplicit() {
+        TreeMap<Float, List<String>> analysed = analyse("application/xml;q=Infinity");
+
+        assertEquals(Float.valueOf(Float.POSITIVE_INFINITY), analysed.firstKey());
+        assertEquals(List.of("application/xml"), analysed.firstEntry().getValue());
+    }
+
     @Test
     public void nullHeaderReturnsNull() {
-        assertNull(api.analyseAccept(null));
+        assertNull(DSpaceSwordAPI.analyseAcceptHeader(null));
     }
 
     @Test
@@ -268,7 +298,7 @@ public class DSpaceSwordAPITest {
     }
 
     private TreeMap<Float, List<String>> analyse(String header) {
-        return api.analyseAccept(header);
+        return DSpaceSwordAPI.analyseAcceptHeader(header);
     }
 
     private float qualityOf(TreeMap<Float, List<String>> analysed, String mediaType) {
